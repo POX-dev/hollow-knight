@@ -110,7 +110,7 @@
             fg = document.getElementById("fps-graph"),
             fc = document.getElementById("fps-canvas");
 
-        let lb = 0, hd = false, tm_id;
+        let lb = 0, hd = false, tm_id, unityInstance;
         const tm = '912.81', fh = [], ml = 90;
         fc.width = 180; fc.height = 50;
         const ctx = fc.getContext('2d');
@@ -245,7 +245,8 @@
                     }
                 };
 
-                createUnityInstance(cv, config).then(() => {
+                createUnityInstance(cv, config).then((inst) => {
+                    unityInstance = inst;
                     lt.remove();
                     asb();
                     asib();
