@@ -2,7 +2,7 @@
 <html lang="en-us">
 
 <head>
-    <base href="https://cdn.jsdelivr.net/gh/POX-dev/hollow-knight@latest/">
+    <base href="https://cdn.jsdelivr.net/gh/POX-dev/hollow-knight@fd26d98c58e6b959c4bb98e53ae4429ac68ebb1e/">
     <meta charset="utf-8">
     <title>Learning</title>
     <style>
@@ -84,7 +84,91 @@
         }
         
         #fullscreen-button {
-            right:266px;
+            right: 12px;
+        }
+
+        #save-manager-button {
+            top: auto;
+            right: 12px;
+            bottom: 12px;
+        }
+
+        #save-manager-panel {
+            position: fixed;
+            right: 12px;
+            bottom: 72px;
+            width: min(360px, calc(100vw - 24px));
+            padding: 18px;
+            color: #fff;
+            background: rgba(25, 25, 25, .96);
+            border: 1px solid rgba(255, 255, 255, .2);
+            border-radius: 8px;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, .6);
+            font: 14px Arial, sans-serif;
+            z-index: 10000;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transform: translateY(calc(100% + 24px));
+            transition: opacity .25s ease, transform .25s ease, visibility .25s;
+        }
+
+        #save-manager-panel.open {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transform: translateY(0);
+        }
+
+        .save-manager-heading,
+        .save-manager-picker,
+        .save-manager-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .save-manager-heading {
+            justify-content: space-between;
+            margin-bottom: 14px;
+        }
+
+        .save-manager-picker select {
+            flex: 1;
+            min-width: 0;
+            padding: 8px;
+            color: #fff;
+            background: #333;
+            border: 1px solid rgba(255, 255, 255, .25);
+            border-radius: 5px;
+        }
+
+        .save-manager-control {
+            padding: 8px 10px;
+            color: #fff;
+            background: #3a3a3a;
+            border: 1px solid rgba(255, 255, 255, .2);
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        .save-manager-control:hover {
+            background: #505050;
+        }
+
+        .save-manager-status {
+            min-height: 16px;
+            margin: 10px 0;
+            color: #ccc;
+            overflow-wrap: anywhere;
+        }
+
+        .save-manager-status.error {
+            color: #ff8a80;
+        }
+
+        .save-manager-actions {
+            justify-content: flex-end;
         }
 
         .hidden {
@@ -103,18 +187,40 @@
     <div id="unity-mobile-warning">WebGL not supported on mobile</div>
     <canvas id="unity-canvas"></canvas>
     <div id="fps-graph" style="display:none"><canvas id="fps-canvas"></canvas></div>
+    <section id="save-manager-panel" role="dialog" aria-labelledby="save-manager-title" aria-hidden="true">
+        <div class="save-manager-heading">
+            <h2 id="save-manager-title">Save Manager</h2>
+            <button class="save-manager-control" id="save-manager-close" type="button" aria-label="Close save manager">×</button>
+        </div>
+        <div class="save-manager-picker">
+            <select id="save-manager-saves" aria-label="Saved files">
+                <option value="">No saves loaded</option>
+            </select>
+            <button class="save-manager-control" id="save-manager-reload" type="button" aria-label="Reload saves">↻</button>
+        </div>
+        <p id="save-manager-status" class="save-manager-status" role="status"></p>
+        <div class="save-manager-actions">
+            <button class="save-manager-control" id="save-manager-import" type="button">Import</button>
+            <button class="save-manager-control" id="save-manager-export" type="button">Export</button>
+        </div>
+        <input id="save-manager-file" type="file" accept=".dat,.json,application/json" hidden>
+    </section>
     <script>
         const lt = document.getElementById("loading-text"),
             cv = document.getElementById("unity-canvas"),
             mw = document.getElementById("unity-mobile-warning"),
             fg = document.getElementById("fps-graph"),
-            fc = document.getElementById("fps-canvas");
+            fc = document.getElementById("fps-canvas"),
+            saveManagerPanel = document.getElementById("save-manager-panel"),
+            saveManagerSelect = document.getElementById("save-manager-saves"),
+            saveManagerStatus = document.getElementById("save-manager-status"),
+            saveManagerFile = document.getElementById("save-manager-file");
 
         let lb = 0, hd = false, tm_id, unityInstance;
         const tm = '912.81', fh = [], ml = 90;
         fc.width = 180; fc.height = 50;
         const ctx = fc.getContext('2d');
-        let lft = performance.now(), fr = 0, fps = 60, sb, fs;
+        let lft = performance.now(), fr = 0, fps = 60, fs;
 
         // -------- Resolution scaling (balanced: 75% internal res) --------
         function applyResolutionScale(scale) {
@@ -159,16 +265,16 @@
         function shw() {
             hd = false;
             fs.classList.remove('hidden');
+            document.getElementById("save-manager-button").classList.remove('hidden');
             fg.classList.remove('hidden');
-            sb.classList.remove('hidden');
         }
         function rst() {
             clearTimeout(tm_id);
             if (!hd) {
                 hd = true;
                 fs.classList.add('hidden');
+                document.getElementById("save-manager-button").classList.add('hidden');
                 fg.classList.add('hidden');
-                sb.classList.add('hidden');
             }
             tm_id = setTimeout(shw, 5000);
         }
@@ -248,8 +354,6 @@
                 createUnityInstance(cv, config).then((inst) => {
                     unityInstance = inst;
                     lt.remove();
-                    asb();
-                    asib();
                     fsc();
                     fg.style.display = 'block';
                     uf();
@@ -257,14 +361,6 @@
             };
             document.body.appendChild(sc);
         })();
-        //saving
-        function asb() {
-            sb = document.createElement("button");
-            sb.className = "utilbtn";
-            sb.textContent = "Download Save";
-            sb.onclick = savedownload;
-            document.body.appendChild(sb);
-        }
 
         // fullscreen btn
         function fsc() {
@@ -274,162 +370,278 @@
             fs.textContent = "⛶";
             fs.onclick = fullscreen;
             document.body.appendChild(fs);
+
+            const saveManagerButton = document.createElement("button");
+            saveManagerButton.className = "utilbtn";
+            saveManagerButton.id = "save-manager-button";
+            saveManagerButton.type = "button";
+            saveManagerButton.textContent = "☰";
+            saveManagerButton.setAttribute("aria-label", "Open Save Manager");
+            saveManagerButton.setAttribute("aria-expanded", "false");
+            saveManagerButton.onclick = toggleSaveManager;
+            document.body.appendChild(saveManagerButton);
         }
 
         function fullscreen() {
             document.documentElement.requestFullscreen()
         }
 
-        //export
-        function savedownload() {
-            const openReq = indexedDB.open("/idbfs");
+        function setSaveManagerStatus(message, isError = false) {
+            saveManagerStatus.textContent = message;
+            saveManagerStatus.classList.toggle("error", isError);
+        }
 
-            openReq.onsuccess = e => {
-                const db = e.target.result;
-                const tx = db.transaction("FILE_DATA", "readonly");
-                const store = tx.objectStore("FILE_DATA");
+        function finishSaveImport() {
+            setSaveManagerStatus("Save imported.");
+            if (window.confirm("Save import complete. Reload the page now?")) {
+                window.location.reload();
+                return;
+            }
+            loadSaveFiles();
+        }
 
-                const req = store.getAll();
-                const keysReq = store.getAllKeys();
-
-                req.onsuccess = () => {
-                    keysReq.onsuccess = () => {
-                        const values = req.result;
-                        const keys = keysReq.result;
-
-                        const exportData = keys.map((key, i) => {
-                            const entry = values[i];
-                            let contents = entry.contents;
-
-                            // Convert Int8Array → plain object
-                            if (contents instanceof Int8Array) {
-                                const obj = {};
-                                for (let j = 0; j < contents.length; j++) {
-                                    obj[j] = contents[j];
-                                }
-                                contents = obj;
-                            }
-
-                            return {
-                                key: key,
-                                value: {
-                                    timestamp: entry.timestamp,
-                                    mode: entry.mode,
-                                    contents: contents
-                                }
-                            };
-                        });
-
-                        const blob = new Blob(
-                            [JSON.stringify(exportData, null, 2)],
-                            { type: "application/json" }
-                        );
-
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = "hk-save.json";
-                        a.click();
-                        URL.revokeObjectURL(url);
-
-                        alert("✔️ Export complete");
-                    };
+        function openSaveDatabase() {
+            return new Promise((resolve, reject) => {
+                const storeName = "FILE_DATA";
+                const request = indexedDB.open("/idbfs");
+                request.onupgradeneeded = () => {
+                    if (!request.result.objectStoreNames.contains(storeName)) {
+                        request.result.createObjectStore(storeName);
+                    }
                 };
-            };
-        }
-        //import
-        function asib() {
-            const btn = document.createElement("button");
-            btn.className = "utilbtn";
-            btn.style.right = "150px"; // shift left so it doesn't overlap Download
-            btn.textContent = "Import Save";
-            btn.onclick = () => input.click(); // open file picker
-            document.body.appendChild(btn);
-        }
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = ".json,.txt,.dat,application/json";
-        input.style.display = "none";
-        document.body.appendChild(input);
-        input.onchange = () => {
-            const file = input.files[0];
-            if (!file) return;
+                request.onsuccess = () => {
+                    const db = request.result;
+                    if (db.objectStoreNames.contains(storeName)) {
+                        resolve(db);
+                        return;
+                    }
 
-            const reader = new FileReader();
-            reader.onload = () => {
-                let entries;
-                try {
-                    entries = JSON.parse(reader.result);
-                } catch (err) {
-                    alert("❌ Invalid JSON file", err);
+                    const version = db.version + 1;
+                    db.close();
+                    const upgradeRequest = indexedDB.open("/idbfs", version);
+                    upgradeRequest.onupgradeneeded = () => {
+                        if (!upgradeRequest.result.objectStoreNames.contains(storeName)) {
+                            upgradeRequest.result.createObjectStore(storeName);
+                        }
+                    };
+                    upgradeRequest.onsuccess = () => resolve(upgradeRequest.result);
+                    upgradeRequest.onerror = () => reject(
+                        upgradeRequest.error || new Error("Could not initialize the save database.")
+                    );
+                    upgradeRequest.onblocked = () => reject(
+                        new Error("Save database upgrade is blocked by another open connection.")
+                    );
+                };
+                request.onerror = () => reject(request.error || new Error("Could not open save database."));
+            });
+        }
+
+        function loadSaveFiles() {
+            const pinnedSaveKeys = Array.from(
+                { length: 4 },
+                (_, index) => `/idbfs/878ab4e342924271fccf17af0d7df17d/user${index + 1}.dat`
+            );
+            const renderSaveFiles = keys => {
+                const allKeys = [...new Set([...pinnedSaveKeys, ...keys])];
+                saveManagerSelect.replaceChildren(
+                    new Option("Select a save file", ""),
+                    ...allKeys.map(key => new Option(key, key))
+                );
+                return allKeys.length;
+            };
+
+            setSaveManagerStatus("Loading saves...");
+            openSaveDatabase().then(db => {
+                if (!db.objectStoreNames.contains("FILE_DATA")) {
+                    db.close();
+                    renderSaveFiles([]);
+                    setSaveManagerStatus("No save data was found. Four save slots are available.");
                     return;
                 }
 
-                const req = indexedDB.open("/idbfs");
-                req.onsuccess = e => {
-                    const db = e.target.result;
-                    const tx = db.transaction("FILE_DATA", "readwrite");
-                    const store = tx.objectStore("FILE_DATA");
+                const transaction = db.transaction("FILE_DATA", "readwrite");
+                const store = transaction.objectStore("FILE_DATA");
+                const request = store.getAllKeys();
+                transaction.oncomplete = () => db.close();
+                transaction.onerror = () => {
+                    db.close();
+                    setSaveManagerStatus("Could not read or create save files.", true);
+                };
+                request.onsuccess = () => {
+                    const keys = request.result.filter(key => typeof key === "string");
+                    const existingKeys = new Set(keys);
+                    const missingKeys = pinnedSaveKeys.filter(key => !existingKeys.has(key));
+                    missingKeys.forEach(key => {
+                        store.add({
+                            timestamp: new Date(),
+                            mode: 0x81b6,
+                            contents: new Int8Array(0)
+                        }, key);
+                    });
+                    const total = renderSaveFiles([...keys, ...missingKeys]);
+                    setSaveManagerStatus(missingKeys.length
+                        ? `${missingKeys.length} missing save file(s) created. ${total} save file(s) available.`
+                        : `${total} save file(s) available.`);
+                };
+                request.onerror = () => setSaveManagerStatus("Could not read the save list.", true);
+            }).catch(error => setSaveManagerStatus(`Could not load saves: ${error.message}`, true));
+        }
 
-                    // Step 1: detect current hash
-                    store.getAllKeys().onsuccess = ev => {
-                        const keys = ev.target.result;
-                        if (!keys.length) {
-                            alert("❌ No keys found in FILE_DATA");
+        function toggleSaveManager() {
+            const isOpen = saveManagerPanel.classList.toggle("open");
+            saveManagerPanel.setAttribute("aria-hidden", String(!isOpen));
+            document.getElementById("save-manager-button").setAttribute("aria-expanded", String(isOpen));
+            if (isOpen) loadSaveFiles();
+        }
+
+        function closeSaveManager() {
+            saveManagerPanel.classList.remove("open");
+            saveManagerPanel.setAttribute("aria-hidden", "true");
+            document.getElementById("save-manager-button").setAttribute("aria-expanded", "false");
+        }
+
+        async function exportSelectedSave() {
+            const key = saveManagerSelect.value;
+            if (!key) {
+                setSaveManagerStatus("Select a save file to export.", true);
+                return;
+            }
+
+            let db;
+            try {
+                db = await openSaveDatabase();
+                const value = await new Promise((resolve, reject) => {
+                    const request = db.transaction("FILE_DATA", "readonly").objectStore("FILE_DATA").get(key);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error || new Error("Could not read the selected save."));
+                });
+                if (!value) throw new Error("The selected save no longer exists. Reload the save list.");
+
+                const contents = normalizeSaveContents(value.contents);
+                if (!(contents instanceof Int8Array)) {
+                    throw new Error("The selected save does not contain binary data.");
+                }
+
+                const blob = new Blob([contents], { type: "application/octet-stream" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "hollow-knight-save.dat";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setSaveManagerStatus("Save exported.");
+            } catch (error) {
+                setSaveManagerStatus(`Export failed: ${error.message}`, true);
+            } finally {
+                if (db) db.close();
+            }
+        }
+
+        function normalizeSaveContents(contents) {
+            if (!contents || typeof contents !== "object" || contents instanceof Int8Array) return contents;
+            const indexes = Object.keys(contents).map(Number);
+            if (!indexes.length || indexes.some(index => !Number.isInteger(index) || index < 0)) return contents;
+            const result = new Int8Array(indexes.reduce((maximum, index) => Math.max(maximum, index), 0) + 1);
+            indexes.forEach(index => result[index] = contents[index]);
+            return result;
+        }
+
+        async function importSaveFile() {
+            const file = saveManagerFile.files[0];
+            const selectedKey = saveManagerSelect.value;
+            if (!file) return;
+
+            let db;
+            try {
+                if (file.name.toLowerCase().endsWith(".dat")) {
+                    if (!selectedKey) throw new Error("Select a save file before importing.");
+
+                    const contents = new Int8Array(await file.arrayBuffer());
+                    db = await openSaveDatabase();
+                    const transaction = db.transaction("FILE_DATA", "readwrite");
+                    const store = transaction.objectStore("FILE_DATA");
+                    const request = store.get(selectedKey);
+                    request.onsuccess = () => {
+                        if (!request.result) {
+                            transaction.abort();
                             return;
                         }
-
-                        const firstKey = keys[0]; // "/idbfs/<hash>"
-                        const currentHash = firstKey.split("/")[2];
-                        alert("Detected current hash:", currentHash);
-
-                        // Step 2: delete old hash keys
-                        keys.forEach(k => {
-                            if (!k.includes(currentHash)) {
-                                store.delete(k);
-                            }
-                        });
-
-                        // Step 3: import entries using the current hash
-                        entries.forEach(entry => {
-                            const oldKey = entry.key;
-                            const parts = oldKey.split("/");
-                            parts[2] = currentHash; // replace hash
-                            const newKey = parts.join("/");
-
-                            const val = entry.value;
-                            let contents = val.contents;
-
-                            // Rebuild Int8Array if needed
-                            if (contents && typeof contents === "object" && !(contents instanceof Int8Array)) {
-                                const idxs = Object.keys(contents).map(Number).sort((a, b) => a - b);
-                                const arr = new Int8Array(idxs.length);
-                                idxs.forEach(i => arr[i] = contents[i]);
-                                contents = arr;
-                            }
-
-                            store.put(
-                                {
-                                    timestamp: new Date(val.timestamp),
-                                    mode: val.mode,
-                                    contents: contents
-                                },
-                                newKey
-                            );
-                        });
-
-                        tx.oncomplete = () => alert("✔️ Import complete — refresh the page");
-                        tx.onerror = err => alert("❌ Transaction error:", err);
+                        store.put({
+                            ...request.result,
+                            timestamp: new Date(),
+                            contents
+                        }, selectedKey);
                     };
-                };
+                    await new Promise((resolve, reject) => {
+                        transaction.oncomplete = resolve;
+                        transaction.onerror = () => reject(transaction.error || new Error("Could not write imported save data."));
+                        transaction.onabort = () => reject(transaction.error || new Error("Selected save was not found or import was cancelled."));
+                    });
+                    finishSaveImport();
+                    return;
+                }
 
-                req.onerror = err => alert("❌ DB open failed:", err);
-            };
+                const imported = JSON.parse(await file.text());
+                const entries = Array.isArray(imported) ? imported : [imported];
+                if (!entries.length || entries.some(entry =>
+                    !entry || typeof entry.key !== "string" || !entry.value || typeof entry.value !== "object"
+                )) {
+                    throw new Error("The selected file is not a supported save backup.");
+                }
 
-            reader.readAsText(file);
-        };
+                db = await openSaveDatabase();
+                if (!db.objectStoreNames.contains("FILE_DATA")) {
+                    throw new Error("The save database is not ready.");
+                }
 
+                let currentHash = selectedKey.split("/")[2];
+                if (!currentHash && selectedKey === "") currentHash = "";
+                const transaction = db.transaction("FILE_DATA", "readwrite");
+                const store = transaction.objectStore("FILE_DATA");
+                entries.forEach((entry, index) => {
+                    const keyParts = entry.key.split("/");
+                    let targetKey = entry.key;
+                    if (index === 0 && selectedKey && !Array.isArray(imported)) {
+                        targetKey = selectedKey;
+                    } else if (currentHash && keyParts.length > 2) {
+                        keyParts[2] = currentHash;
+                        targetKey = keyParts.join("/");
+                    }
 
+                    const value = { ...entry.value, contents: normalizeSaveContents(entry.value.contents) };
+                    if (value.timestamp) value.timestamp = new Date(value.timestamp);
+                    store.put(value, targetKey);
+                });
+                await new Promise((resolve, reject) => {
+                    transaction.oncomplete = resolve;
+                    transaction.onerror = () => reject(transaction.error || new Error("Could not write imported save data."));
+                    transaction.onabort = () => reject(transaction.error || new Error("Save import was cancelled."));
+                });
+                finishSaveImport();
+            } catch (error) {
+                setSaveManagerStatus(`Import failed: ${error.message}`, true);
+            } finally {
+                if (db) db.close();
+                saveManagerFile.value = "";
+            }
+        }
+
+        document.getElementById("save-manager-close").addEventListener("click", closeSaveManager);
+        document.getElementById("save-manager-reload").addEventListener("click", loadSaveFiles);
+        document.getElementById("save-manager-export").addEventListener("click", exportSelectedSave);
+        document.getElementById("save-manager-import").addEventListener("click", () => {
+            if (!saveManagerSelect.value) {
+                setSaveManagerStatus("Select a save file before importing.", true);
+                return;
+            }
+            saveManagerFile.click();
+        });
+        saveManagerFile.addEventListener("change", importSaveFile);
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && saveManagerPanel.classList.contains("open")) closeSaveManager();
+        });
     </script>
 </body>
 
