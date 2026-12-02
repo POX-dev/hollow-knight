@@ -143,6 +143,17 @@
             border-radius: 5px;
         }
 
+        .save-manager-setting {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 14px;
+        }
+
+        .save-manager-setting input {
+            accent-color: #9c7cff;
+        }
+
         .save-manager-control {
             padding: 8px 10px;
             color: #fff;
@@ -183,7 +194,7 @@
     <link rel="preload" href="sharedassets127.resource" as="fetch">
     <link rel="preload" href="sharedassets400.resource" as="fetch">
     <link rel="preload" href="sharedassets410.resource" as="fetch">
-    <div id="loading-text">Cedar Grove School Educational Game</div>
+    <div id="loading-text">Calculus Educational Game</div>
     <div id="unity-mobile-warning">WebGL not supported on mobile</div>
     <canvas id="unity-canvas"></canvas>
     <div id="fps-graph" style="display:none"><canvas id="fps-canvas"></canvas></div>
@@ -198,6 +209,10 @@
             </select>
             <button class="save-manager-control" id="save-manager-reload" type="button" aria-label="Reload saves">↻</button>
         </div>
+        <label class="save-manager-setting">
+            <input id="pause-when-inactive" type="checkbox" checked>
+            Reduce cpu usage when this tab is inactive
+        </label>
         <p id="save-manager-status" class="save-manager-status" role="status"></p>
         <div class="save-manager-actions">
             <button class="save-manager-control" id="save-manager-import" type="button">Import</button>
@@ -214,9 +229,10 @@
             saveManagerPanel = document.getElementById("save-manager-panel"),
             saveManagerSelect = document.getElementById("save-manager-saves"),
             saveManagerStatus = document.getElementById("save-manager-status"),
-            saveManagerFile = document.getElementById("save-manager-file");
+            saveManagerFile = document.getElementById("save-manager-file"),
+            pauseWhenInactive = document.getElementById("pause-when-inactive");
 
-        let lb = 0, hd = false, tm_id, unityInstance;
+        let lb = 0, hd = false, tm_id, unityInstance, unityLoopPaused = false;
         const tm = '912.81', fh = [], ml = 90;
         fc.width = 180; fc.height = 50;
         const ctx = fc.getContext('2d');
@@ -355,6 +371,7 @@
                     unityInstance = inst;
                     lt.remove();
                     fsc();
+                    updateUnityFocusPause();
                     fg.style.display = 'block';
                     uf();
                 }).catch(alert);
@@ -385,6 +402,23 @@
         function fullscreen() {
             document.documentElement.requestFullscreen()
         }
+
+        function updateUnityFocusPause() {
+            if (!unityInstance) return;
+            const shouldPause = pauseWhenInactive.checked && (document.hidden || !document.hasFocus());
+            if (shouldPause === unityLoopPaused) return;
+            if (shouldPause) {
+                unityInstance.Module.pauseMainLoop();
+            } else {
+                unityInstance.Module.resumeMainLoop();
+            }
+            unityLoopPaused = shouldPause;
+        }
+
+        pauseWhenInactive.addEventListener("change", updateUnityFocusPause);
+        window.addEventListener("blur", updateUnityFocusPause);
+        window.addEventListener("focus", updateUnityFocusPause);
+        document.addEventListener("visibilitychange", updateUnityFocusPause);
 
         function setSaveManagerStatus(message, isError = false) {
             saveManagerStatus.textContent = message;
@@ -437,17 +471,12 @@
         }
 
         function loadSaveFiles() {
-            const pinnedSaveKeys = Array.from(
-                { length: 4 },
-                (_, index) => `/idbfs/878ab4e342924271fccf17af0d7df17d/user${index + 1}.dat`
-            );
             const renderSaveFiles = keys => {
-                const allKeys = [...new Set([...pinnedSaveKeys, ...keys])];
                 saveManagerSelect.replaceChildren(
                     new Option("Select a save file", ""),
-                    ...allKeys.map(key => new Option(key, key))
+                    ...keys.map(key => new Option(key, key))
                 );
-                return allKeys.length;
+                return keys.length;
             };
 
             setSaveManagerStatus("Loading saves...");
@@ -455,33 +484,42 @@
                 if (!db.objectStoreNames.contains("FILE_DATA")) {
                     db.close();
                     renderSaveFiles([]);
-                    setSaveManagerStatus("No save data was found. Four save slots are available.");
+                    setSaveManagerStatus("No save data was found under /idbfs/.");
                     return;
                 }
 
-                const transaction = db.transaction("FILE_DATA", "readwrite");
+                const transaction = db.transaction("FILE_DATA", "readonly");
                 const store = transaction.objectStore("FILE_DATA");
                 const request = store.getAllKeys();
                 transaction.oncomplete = () => db.close();
                 transaction.onerror = () => {
                     db.close();
-                    setSaveManagerStatus("Could not read or create save files.", true);
+                    setSaveManagerStatus("Could not read save files.", true);
                 };
                 request.onsuccess = () => {
-                    const keys = request.result.filter(key => typeof key === "string");
-                    const existingKeys = new Set(keys);
-                    const missingKeys = pinnedSaveKeys.filter(key => !existingKeys.has(key));
-                    missingKeys.forEach(key => {
-                        store.add({
-                            timestamp: new Date(),
-                            mode: 0x81b6,
-                            contents: new Int8Array(0)
-                        }, key);
+                    const directories = new Map();
+                    request.result.forEach(key => {
+                        if (typeof key !== "string") return;
+                        const parts = key.split("/");
+                        if (parts.length !== 4 || parts[1] !== "idbfs" || !parts[2] ||
+                            !parts[3].toLowerCase().endsWith(".dat")) return;
+                        const directory = `/idbfs/${parts[2]}`;
+                        directories.set(directory, [...(directories.get(directory) || []), key]);
                     });
-                    const total = renderSaveFiles([...keys, ...missingKeys]);
-                    setSaveManagerStatus(missingKeys.length
-                        ? `${missingKeys.length} missing save file(s) created. ${total} save file(s) available.`
-                        : `${total} save file(s) available.`);
+
+                    if (directories.size !== 1) {
+                        renderSaveFiles([]);
+                        setSaveManagerStatus(directories.size
+                            ? "Multiple save folders were found under /idbfs/; could not determine which to use."
+                            : "No .dat save files were found under /idbfs/.");
+                        return;
+                    }
+
+                    const [directory, keys] = directories.entries().next().value;
+                    const total = renderSaveFiles(keys);
+                    setSaveManagerStatus(total === 4
+                        ? `Four save files found in ${directory}.`
+                        : `${total} save file(s) found in ${directory`);
                 };
                 request.onerror = () => setSaveManagerStatus("Could not read the save list.", true);
             }).catch(error => setSaveManagerStatus(`Could not load saves: ${error.message}`, true));
