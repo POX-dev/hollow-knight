@@ -238,19 +238,6 @@
         const ctx = fc.getContext('2d');
         let lft = performance.now(), fr = 0, fps = 60, fs;
 
-        // -------- Resolution scaling (balanced: 75% internal res) --------
-        function applyResolutionScale(scale) {
-            const canvas = cv;
-            const resize = () => {
-                canvas.width = Math.floor(window.innerWidth * scale);
-                canvas.height = Math.floor(window.innerHeight * scale);
-                canvas.style.width = "100vw";
-                canvas.style.height = "100vh";
-            };
-            window.addEventListener("resize", resize);
-            resize();
-        }
-
         // -------- FPS graph update --------
         function uf() {
             const nt = performance.now(), dt = (nt - lft) / 1000;
@@ -471,19 +458,21 @@
         }
 
         function loadSaveFiles() {
-            const renderSaveFiles = keys => {
+            const saveNames = ["user1.dat", "user2.dat", "user3.dat", "user4.dat"];
+            const renderSaveFiles = (directory, existingKeys) => {
                 saveManagerSelect.replaceChildren(
                     new Option("Select a save file", ""),
-                    ...keys.map(key => new Option(key, key))
+                    ...saveNames.map(name => {
+                        const key = `${directory}/${name}`;
+                        return new Option(`${name}${existingKeys.has(key) ? "" : " (empty)"}`, key);
+                    })
                 );
-                return keys.length;
             };
 
             setSaveManagerStatus("Loading saves...");
             openSaveDatabase().then(db => {
                 if (!db.objectStoreNames.contains("FILE_DATA")) {
                     db.close();
-                    renderSaveFiles([]);
                     setSaveManagerStatus("No save data was found under /idbfs/.");
                     return;
                 }
@@ -498,28 +487,27 @@
                 };
                 request.onsuccess = () => {
                     const directories = new Map();
+                    const keys = new Set();
                     request.result.forEach(key => {
                         if (typeof key !== "string") return;
                         const parts = key.split("/");
-                        if (parts.length !== 4 || parts[1] !== "idbfs" || !parts[2] ||
-                            !parts[3].toLowerCase().endsWith(".dat")) return;
+                        if (parts.length !== 4 || parts[1] !== "idbfs" || !parts[2] || !parts[3]) return;
                         const directory = `/idbfs/${parts[2]}`;
-                        directories.set(directory, [...(directories.get(directory) || []), key]);
+                        directories.set(directory, true);
+                        keys.add(key);
                     });
 
                     if (directories.size !== 1) {
-                        renderSaveFiles([]);
                         setSaveManagerStatus(directories.size
-                            ? "Multiple save folders were found under /idbfs/; could not determine which to use."
-                            : "No .dat save files were found under /idbfs/.");
+                            ? "Multiple save folders were found under /idbfs/"
+                            : "No save folder was found.");
                         return;
                     }
 
-                    const [directory, keys] = directories.entries().next().value;
-                    const total = renderSaveFiles(keys);
-                    setSaveManagerStatus(total === 4
-                        ? `Four save files found in ${directory}.`
-                        : `${total} save file(s) found in ${directory`);
+                    const directory = directories.keys().next().value;
+                    renderSaveFiles(directory, keys);
+                    const total = saveNames.filter(name => keys.has(`${directory}/${name}`)).length;
+                    setSaveManagerStatus(`${total} of 4 save files found in ${directory}/.`);
                 };
                 request.onerror = () => setSaveManagerStatus("Could not read the save list.", true);
             }).catch(error => setSaveManagerStatus(`Could not load saves: ${error.message}`, true));
@@ -602,12 +590,8 @@
                     const store = transaction.objectStore("FILE_DATA");
                     const request = store.get(selectedKey);
                     request.onsuccess = () => {
-                        if (!request.result) {
-                            transaction.abort();
-                            return;
-                        }
                         store.put({
-                            ...request.result,
+                            ...(request.result || { mode: 0x81a4 }),
                             timestamp: new Date(),
                             contents
                         }, selectedKey);
